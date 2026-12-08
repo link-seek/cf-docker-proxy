@@ -57,12 +57,11 @@ async function handleRequest(request) {
     if (authorization) {
       headers.set("Authorization", authorization);
     }
-    // check if need to authenticate
-    const resp = await fetch(newUrl.toString(), {
-      method: "GET",
-      headers: headers,
-      redirect: "follow",
-    });
+    const v2Init = { method: "GET", headers: headers, redirect: "follow" };
+    if (!authorization && !request.headers.get("Range")) {
+      v2Init.cf = { cacheTtl: 60, cacheEverything: true };
+    }
+    const resp = await fetch(newUrl.toString(), v2Init);
     if (resp.status === 401) {
       return responseUnauthorized(url);
     }
@@ -106,17 +105,41 @@ async function handleRequest(request) {
       return Response.redirect(redirectUrl, 301);
     }
   }
+  // filter hop-by-hop headers
+  const fwdHeaders = new Headers();
+  const HOP = new Set(['connection','keep-alive','proxy-authenticate','proxy-authorization','te','trailers','transfer-encoding','upgrade','host','cf-connecting-ip','cf-ray','cf-visitor','cf-ipcountry','cf-request-id','cdn-loop','cf-worker']);
+  for (const [k,v] of request.headers) {
+    if (!HOP.has(k.toLowerCase())) fwdHeaders.set(k, v);
+  }
+
+  // cache policy
+  let cacheTtl = 0;
+  if (request.method === 'GET' && !authorization && !request.headers.get('Range')) {
+    if (url.pathname.includes('/blobs/')) cacheTtl = 86400;
+    else if (url.pathname.includes('/manifests/')) cacheTtl = 300;
+    else cacheTtl = 60;
+  }
+
   // foward requests
   const newUrl = new URL(upstream + url.pathname);
-  const newReq = new Request(newUrl, {
+  const newReqInit = {
     method: request.method,
-    headers: request.headers,
-    // don't follow redirect to dockerhub blob upstream
+    headers: fwdHeaders,
     redirect: isDockerHub ? "manual" : "follow",
-  });
-  const resp = await fetch(newReq);
+    body: request.body,
+  };
+  if (cacheTtl > 0) {
+    newReqInit.cf = { cacheTtl: cacheTtl, cacheEverything: true };
+  }
+  const newReq = new Request(newUrl, newReqInit);
+  let resp = await fetch(newReq);
   if (resp.status == 401) {
     return responseUnauthorized(url);
+  }
+  // retry once on 5xx for GET
+  if (request.method === 'GET' && resp.status >= 500 && resp.status < 600) {
+    resp = await fetch(newReq);
+    if (resp.status == 401) return responseUnauthorized(url);
   }
   // handle dockerhub blob redirect manually
   if (isDockerHub && resp.status == 307) {
@@ -124,6 +147,7 @@ async function handleRequest(request) {
     const redirectResp = await fetch(location.toString(), {
       method: "GET",
       redirect: "follow",
+      cf: cacheTtl > 0 ? { cacheTtl: cacheTtl, cacheEverything: true } : undefined,
     });
     return redirectResp;
   }
@@ -156,7 +180,11 @@ async function fetchToken(wwwAuthenticate, scope, authorization) {
   if (authorization) {
     headers.set("Authorization", authorization);
   }
-  return await fetch(url, { method: "GET", headers: headers });
+  const tokenInit = { method: "GET", headers: headers };
+  if (!authorization) {
+    tokenInit.cf = { cacheTtl: 60, cacheEverything: true };
+  }
+  return await fetch(url, tokenInit);
 }
 
 function responseUnauthorized(url) {
