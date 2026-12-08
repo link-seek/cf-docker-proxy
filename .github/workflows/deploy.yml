@@ -1,0 +1,42 @@
+name: Deploy Cloudflare Worker
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Wrangler 4
+        run: npm install -g wrangler@4
+
+      - name: Deploy Worker
+        run: wrangler deploy
+
+      - name: Bind custom domain routes (optional)
+        continue-on-error: true
+        env:
+          CF_ROUTE_TOKEN: ${{ secrets.CF_ROUTE_TOKEN }}
+          CF_PARENT_TOKEN: ${{ secrets.CF_PARENT_TOKEN }}
+        run: |
+          TOKEN="${CF_ROUTE_TOKEN:-${CF_PARENT_TOKEN:-$CLOUDFLARE_API_TOKEN}}"
+          echo "token present: $([ -n "$TOKEN" ] && echo yes || echo no)"
+          ZONE="4cdd8779bc924de8f682abf0a765f51c"
+          for sub in docker ghcr; do
+            echo "binding $sub.linkseek.net.cn ..."
+            curl -sS -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+              "https://api.cloudflare.com/client/v4/zones/$ZONE/workers/routes" \
+              -d "{\"pattern\":\"$sub.linkseek.net.cn/*\",\"script\":\"cf-docker-proxy\"}"
+            echo
+          done

@@ -1,0 +1,11 @@
+name = "cf-docker-proxy"
+main = "src/index.js"
+compatibility_date = "2023-12-01"
+workers_dev = true
+
+# Custom domains (bind via CI or dashboard):
+# docker.linkseek.net.cn, ghcr.linkseek.net.cn, quay.linkseek.net.cn, ...
+# routes = [
+#   { pattern = "docker.linkseek.net.cn/*", zone_name = "linkseek.net.cn", custom_domain = true },
+#   { pattern = "ghcr.linkseek.net.cn/*", zone_name = "linkseek.net.cn", custom_domain = true },
+# ]
