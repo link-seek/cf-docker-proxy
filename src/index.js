@@ -169,6 +169,16 @@ function parseAuthenticate(authenticateStr) {
 }
 
 async function fetchToken(wwwAuthenticate, scope, authorization) {
+  // Cache anonymous tokens in CF Cache (hammal-style) to avoid repeated auth.docker.io calls
+  const cacheKeyUrl = "https://docker-token-cache.internal/" + encodeURIComponent(wwwAuthenticate.realm + "|" + wwwAuthenticate.service + "|" + (scope || ""));
+  const cacheKey = new Request(cacheKeyUrl);
+  if (!authorization) {
+    const cached = await caches.default.match(cacheKey);
+    if (cached) {
+      return cached;
+    }
+  }
+
   const url = new URL(wwwAuthenticate.realm);
   if (wwwAuthenticate.service.length) {
     url.searchParams.set("service", wwwAuthenticate.service);
@@ -184,7 +194,19 @@ async function fetchToken(wwwAuthenticate, scope, authorization) {
   if (!authorization) {
     tokenInit.cf = { cacheTtl: 60, cacheEverything: true };
   }
-  return await fetch(url, tokenInit);
+  const resp = await fetch(url, tokenInit);
+
+  if (!authorization && resp.status === 200) {
+    const toCache = new Response(resp.clone().body, {
+      status: resp.status,
+      statusText: resp.statusText,
+      headers: new Headers(resp.headers),
+    });
+    toCache.headers.set("Cache-Control", "public, max-age=60");
+    // fire-and-forget
+    caches.default.put(cacheKey, toCache).catch(() => {});
+  }
+  return resp;
 }
 
 function responseUnauthorized(url) {
